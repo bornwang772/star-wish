@@ -33,6 +33,8 @@ export interface StarWishDoc {
   text: string;
   user_id: string;
   topic_pack_id?: string;
+  topic_zh?: string;
+  topic_en?: string;
   created_at?: string;
 }
 
@@ -90,6 +92,38 @@ export async function insertTopicPack(packId: string, activeFrom: string, topics
   }
 }
 
+// Append topics to the currently active topic pack
+export async function appendToActiveTopicPack(packId: string, newTopics: TopicDoc[]): Promise<boolean> {
+  try {
+    const { data: currentPack, error: fetchError } = await supabase
+      .from('topic_packs')
+      .select('topics')
+      .eq('pack_id', packId)
+      .single();
+
+    if (fetchError || !currentPack) {
+      console.error('Append fetch pack error:', fetchError);
+      return false;
+    }
+
+    const updatedTopics = [...(currentPack.topics || []), ...newTopics];
+
+    const { error: updateError } = await supabase
+      .from('topic_packs')
+      .update({ topics: updatedTopics })
+      .eq('pack_id', packId);
+
+    if (updateError) {
+      console.error('Append update pack error:', updateError);
+      return false;
+    }
+    return true;
+  } catch (err) {
+    console.error('Append pack error:', err);
+    return false;
+  }
+}
+
 // Load all messages for a specific star in a specific topic pack
 export async function loadStarMessages(starId: number, packId: string): Promise<StarWishDoc[]> {
   try {
@@ -113,7 +147,7 @@ export async function loadStarMessages(starId: number, packId: string): Promise<
 }
 
 // Save a new message
-export async function saveMessage(starId: number, text: string, packId: string): Promise<StarWishDoc | null> {
+export async function saveMessage(starId: number, text: string, packId: string, topicZh: string, topicEn: string): Promise<StarWishDoc | null> {
   const uid = getUid();
   if (!uid) return null;
 
@@ -121,7 +155,9 @@ export async function saveMessage(starId: number, text: string, packId: string):
     star_id: starId,
     text,
     user_id: uid,
-    topic_pack_id: packId
+    topic_pack_id: packId,
+    topic_zh: topicZh,
+    topic_en: topicEn
   };
 
   try {

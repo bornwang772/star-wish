@@ -6,7 +6,7 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Send, X, Sparkles, Loader2, Lock } from 'lucide-react';
-import { initAuth, getUid, loadStarMessages, saveMessage, getGlowingStarIds, loadActiveTopicPack, insertTopicPack, type StarWishDoc, type TopicPackDoc } from './supabase';
+import { initAuth, getUid, loadStarMessages, saveMessage, getGlowingStarIds, loadActiveTopicPack, insertTopicPack, appendToActiveTopicPack, type StarWishDoc, type TopicPackDoc } from './supabase';
 
 const W = 4000;
 const NUM_STARS = 1000;
@@ -260,7 +260,8 @@ function PasswordGate({ onUnlock }: { onUnlock: (isAdmin: boolean) => void }) {
 
 function WelcomeScreen({ onComplete }: { onComplete: () => void }) {
   useEffect(() => {
-    const timer = setTimeout(onComplete, 3500);
+    // 增加停留时间，让文字消失得更慢、更从容
+    const timer = setTimeout(onComplete, 4500); 
     return () => clearTimeout(timer);
   }, [onComplete]);
 
@@ -269,18 +270,26 @@ function WelcomeScreen({ onComplete }: { onComplete: () => void }) {
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      transition={{ duration: 0.8 }}
-      className="fixed inset-0 bg-[#05050a] flex items-center justify-center z-50"
+      transition={{ duration: 1.5, ease: 'easeInOut' }} // 消失过程变慢变柔和
+      className="fixed inset-0 bg-[#05050a] flex items-center justify-center z-50 overflow-hidden"
     >
-      <div className="text-center">
+      <div className="text-center relative">
+        {/* 背景柔和光晕，增加精致感 */}
+        <motion.div 
+          initial={{ opacity: 0, scale: 0.8 }}
+          animate={{ opacity: 1, scale: 1 }}
+          transition={{ delay: 0.5, duration: 2 }}
+          className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[30vw] h-[30vw] min-w-[300px] bg-amber-500/5 blur-[80px] rounded-full pointer-events-none"
+        />
+
         <motion.h1
-          initial={{ opacity: 0, y: 20, scale: 0.9 }}
+          initial={{ opacity: 0, y: 15, scale: 0.95 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
-          transition={{ delay: 0.3, duration: 1, ease: 'easeOut' }}
-          className="text-5xl md:text-7xl font-extralight text-white tracking-[0.2em]"
+          transition={{ delay: 0.3, duration: 1.5, ease: 'easeOut' }}
+          className="text-4xl md:text-5xl font-thin text-white tracking-[0.15em] relative z-10"
         >
           hi{' '}
-          <span className="bg-gradient-to-r from-yellow-200 via-amber-300 to-yellow-200 bg-clip-text text-transparent">
+          <span className="bg-gradient-to-r from-yellow-100 via-amber-200 to-yellow-100 bg-clip-text text-transparent drop-shadow-[0_0_15px_rgba(251,191,36,0.3)]">
             susie
           </span>
         </motion.h1>
@@ -288,34 +297,34 @@ function WelcomeScreen({ onComplete }: { onComplete: () => void }) {
         <motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
-          transition={{ delay: 1.2, duration: 1 }}
-          className="mt-6 flex items-center justify-center gap-3"
+          transition={{ delay: 1.5, duration: 1.5 }}
+          className="mt-8 flex items-center justify-center gap-3 relative z-10"
         >
           <motion.span
-            className="text-white/30 text-sm font-extralight tracking-[0.3em]"
-            animate={{ opacity: [0.3, 0.7, 0.3] }}
-            transition={{ duration: 2, repeat: Infinity }}
+            className="text-white/40 text-xs md:text-sm font-light tracking-[0.4em]"
+            animate={{ opacity: [0.3, 0.8, 0.3] }}
+            transition={{ duration: 3, repeat: Infinity, ease: 'easeInOut' }}
           >
             ✦ 星空为你而亮 ✦
           </motion.span>
         </motion.div>
 
-        {/* Sparkle dots */}
-        {Array.from({ length: 8 }).map((_, i) => (
+        {/* Sparkle dots - slower and more delicate */}
+        {Array.from({ length: 6 }).map((_, i) => (
           <motion.div
             key={i}
-            className="absolute w-1 h-1 rounded-full bg-yellow-300/40"
+            className="absolute w-[2px] h-[2px] rounded-full bg-yellow-200/40"
             style={{
-              left: `${30 + Math.random() * 40}%`,
-              top: `${30 + Math.random() * 40}%`,
+              left: `${20 + Math.random() * 60}%`,
+              top: `${20 + Math.random() * 60}%`,
             }}
             initial={{ opacity: 0, scale: 0 }}
-            animate={{ opacity: [0, 0.8, 0], scale: [0, 1, 0] }}
+            animate={{ opacity: [0, 0.6, 0], scale: [0, 1, 0] }}
             transition={{
-              duration: 1.5,
-              delay: 0.5 + i * 0.2,
+              duration: 2,
+              delay: 0.5 + i * 0.4,
               repeat: Infinity,
-              repeatDelay: 2,
+              repeatDelay: 3,
             }}
           />
         ))}
@@ -324,14 +333,14 @@ function WelcomeScreen({ onComplete }: { onComplete: () => void }) {
   );
 }
 
-function AdminPanel({ onClose }: { onClose: () => void }) {
+function AdminPanel({ onClose, activePack }: { onClose: () => void; activePack: TopicPackDoc | null }) {
   const [inputText, setInputText] = useState('');
   const [apiKey, setApiKey] = useState(() => localStorage.getItem('admin_gemini_key') || '');
   const [publishing, setPublishing] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
-  const handlePublish = async () => {
+  const handlePublish = async (isAppend: boolean) => {
     try {
       setErrorMsg('');
       setStatusMsg('');
@@ -341,6 +350,9 @@ function AdminPanel({ onClose }: { onClose: () => void }) {
       }
       if (!apiKey) {
         throw new Error('必须输入大模型 API Key 才能自动翻译。');
+      }
+      if (isAppend && !activePack) {
+        throw new Error('当前没有生效的星空题包，无法追加，请使用"发布全新赛季"。');
       }
 
       setPublishing(true);
@@ -393,17 +405,28 @@ ${lines.join('\\n')}`;
         throw new Error('翻译结果格式不对，必须是数组。');
       }
 
-      setStatusMsg('🪐 正在保存至星空数据库...');
-      const now = new Date();
-      const pad = (n: number) => n.toString().padStart(2, '0');
-      const packId = `pack_${now.getFullYear()}${pad(now.getMonth()+1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-      
-      const dbRes = await insertTopicPack(packId, now.toISOString(), parsed);
-      if (dbRes) {
-        alert('发布成功！共上传了 ' + parsed.length + ' 道题。页面即将刷新！');
-        window.location.reload();
+      if (isAppend) {
+        setStatusMsg('🪐 正在追加至当前星空...');
+        const dbRes = await appendToActiveTopicPack(activePack!.pack_id, parsed);
+        if (dbRes) {
+          alert('追加成功！共新增了 ' + parsed.length + ' 道新题，仅新留言会受影响。页面即将刷新！');
+          window.location.reload();
+        } else {
+          throw new Error('Supabase 追加失败。请确认是否开启了 topics_packs 的 UPDATE RLS 权限。');
+        }
       } else {
-        throw new Error('Supabase 写入失败。请确认是否开启了 topics_packs 的 INSERT RLS 权限。');
+        setStatusMsg('🪐 正在保存至全新星空...');
+        const now = new Date();
+        const pad = (n: number) => n.toString().padStart(2, '0');
+        const packId = `pack_${now.getFullYear()}${pad(now.getMonth()+1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+        
+        const dbRes = await insertTopicPack(packId, now.toISOString(), parsed);
+        if (dbRes) {
+          alert('发布成功！新赛季已开启，共上传了 ' + parsed.length + ' 道题。页面即将刷新！');
+          window.location.reload();
+        } else {
+          throw new Error('Supabase 写入失败。请确认是否开启了 topics_packs 的 INSERT RLS 权限。');
+        }
       }
     } catch (e: any) {
       setErrorMsg(e.message);
@@ -422,7 +445,7 @@ ${lines.join('\\n')}`;
     >
       <div className="bg-[#111116] border border-white/10 rounded-2xl p-6 w-full max-w-lg shadow-2xl flex flex-col items-center">
         <div className="w-full flex justify-between items-center mb-4">
-          <h2 className="text-white text-lg font-light tracking-widest">发布新题库 (AI 自动翻译)</h2>
+          <h2 className="text-white text-lg font-light tracking-widest">后台发布中心 (AI 加持)</h2>
           <button onClick={onClose} className="text-white/50 hover:text-white transition-colors" disabled={publishing}>
             <X size={24} />
           </button>
@@ -440,8 +463,8 @@ ${lines.join('\\n')}`;
         </div>
 
         <p className="w-full text-white/40 text-xs mb-2 font-light leading-relaxed">
-          不用再管 JSON 格式了！直接输入中文问题，**每行一道题**。<br/>
-          AI 会自动把它们翻译成英文，并打包写入星空。
+          直接输入中文问题，**每行一道题**。<br/>
+          你可以选择【追加问题】（不影响已有的老星星）或者【重置新赛季】（清空当前话题大洗牌）。
         </p>
         <textarea
           value={inputText}
@@ -453,14 +476,23 @@ ${lines.join('\\n')}`;
         {statusMsg && <p className="w-full text-blue-400 text-xs mb-4 text-center">{statusMsg}</p>}
         {errorMsg && <p className="w-full text-red-400 text-xs mb-4">{errorMsg}</p>}
         
-        <button
-          onClick={handlePublish}
-          disabled={publishing || !inputText.trim() || !apiKey.trim()}
-          className="w-full py-3 rounded-full bg-blue-600/80 hover:bg-blue-600 focus-visible:ring-2 focus-visible:ring-white border border-blue-400/50 text-white font-light tracking-widest transition-colors disabled:opacity-50 flex justify-center items-center gap-2"
-        >
-          {publishing && <Loader2 className="animate-spin" size={18} />}
-          {publishing ? '处理中...' : '自动翻译并发布'}
-        </button>
+        <div className="w-full flex gap-3">
+          <button
+            onClick={() => handlePublish(true)}
+            disabled={publishing || !inputText.trim() || !apiKey.trim()}
+            className="flex-1 py-3 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-white text-sm font-light tracking-widest transition-colors disabled:opacity-50 flex justify-center items-center gap-2"
+          >
+            {publishing ? <Loader2 className="animate-spin" size={16} /> : '追加到当前星空'}
+          </button>
+          
+          <button
+            onClick={() => handlePublish(false)}
+            disabled={publishing || !inputText.trim() || !apiKey.trim()}
+            className="flex-1 py-3 rounded-xl bg-blue-600/80 hover:bg-blue-600 border border-blue-400/50 text-white text-sm font-light tracking-widest transition-colors disabled:opacity-50 flex justify-center items-center gap-2"
+          >
+            {publishing ? <Loader2 className="animate-spin" size={16} /> : '发布重置全新赛季'}
+          </button>
+        </div>
       </div>
     </motion.div>
   );
@@ -748,6 +780,12 @@ export default function App() {
     try {
       const packId = activePackRef.current?.pack_id || 'default';
       const docs = await loadStarMessages(starId, packId);
+      
+      let anchorTopic = null;
+      if (docs.length > 0 && docs[0].topic_zh && docs[0].topic_en) {
+        anchorTopic = { zh: docs[0].topic_zh, en: docs[0].topic_en };
+      }
+
       const messages: Message[] = docs.map((doc: StarWishDoc) => ({
           id: doc.id || String(Math.random()),
           text: doc.text,
@@ -757,8 +795,15 @@ export default function App() {
       const star = starsRef.current.find((s) => s.id === starId);
       if (star) {
         star.messages = messages;
+        if (anchorTopic) {
+          star.topic = anchorTopic;
+        }
       }
-      setSelectedStar(prev => prev ? { ...prev, messages } : null);
+      setSelectedStar(prev => prev ? { 
+        ...prev, 
+        messages, 
+        ...(anchorTopic ? { topic: anchorTopic } : {}) 
+      } : null);
     } catch (e) {
       console.error('Failed to load messages:', e);
     } finally {
@@ -856,7 +901,7 @@ export default function App() {
     // Save to database
     try {
       const packId = activePackRef.current?.pack_id || 'default';
-      await saveMessage(selectedStar.id, text, packId);
+      await saveMessage(selectedStar.id, text, packId, selectedStar.topic.zh, selectedStar.topic.en);
     } catch (e) {
       console.error('Failed to save message:', e);
     } finally {
@@ -916,7 +961,7 @@ export default function App() {
           )}
 
           <AnimatePresence>
-            {showAdminPanel && <AdminPanel onClose={() => setShowAdminPanel(false)} />}
+            {showAdminPanel && <AdminPanel onClose={() => setShowAdminPanel(false)} activePack={activePackRef.current} />}
           </AnimatePresence>
 
           <AnimatePresence>
