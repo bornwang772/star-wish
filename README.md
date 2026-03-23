@@ -2,19 +2,17 @@
 <img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
 </div>
 
-# Run and deploy your AI Studio app
+# Star Project
 
-This contains everything you need to run your app locally.
+An interactive star-sky message app built with React, Vite, canvas animation, and Supabase.
 
-View your app in AI Studio: https://ai.studio/apps/7a521869-976a-4ed5-a090-d2875480d716
+## Docs
+
+- Feature summary: [FEATURES.md](./FEATURES.md)
 
 ## Run Locally
 
-**Prerequisites:**  Node.js
+**Prerequisites:** Node.js
 
-
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+1. Install dependencies: `npm install`
+2. Start the app: `npm run dev`

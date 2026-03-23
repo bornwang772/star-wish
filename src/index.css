@@ -9,7 +9,6 @@ body {
   background-color: #050505;
   color: white;
   overflow: hidden;
-  touch-action: none; /* Prevent pull-to-refresh on mobile */
   font-weight: 300;
 }
 

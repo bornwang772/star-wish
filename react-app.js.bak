@@ -1,0 +1,669 @@
+import React, { useState, useEffect, useRef } from 'react';
+
+const App = () => {
+  const containerRef = useRef(null);
+  const grainCanvasRef = useRef(null);
+  const chatHistoryRef = useRef(null);
+
+  const [currentState, setCurrentState] = useState('EXPLORING');
+  const [activeStar, setActiveStar] = useState(null);
+  const [ledgerActive, setLedgerActive] = useState(false);
+  const [hudStatus, setHudStatus] = useState({ label: 'OBSERVATION DECK', value: 'AWAITING INPUT' });
+  const [epochTime, setEpochTime] = useState('');
+  const [traceInput, setTraceInput] = useState('');
+  const [messages, setMessages] = useState([]);
+  const [tooltipData, setTooltipData] = useState({ visible: false, x: 0, y: 0, id: '', coord: '' });
+  const [starMeta, setStarMeta] = useState({ id: 'ASTER-849', coord: '14h 29m / -62°', traces: '2 FRAGMENTS' });
+
+  const threeRef = useRef({});
+  const starsRef = useRef([]);
+  const groupRef = useRef(null);
+  const hoveredStarRef = useRef(null);
+  const activeStarRef = useRef(null);
+  const currentStateRef = useRef('EXPLORING');
+  const isDraggingRef = useRef(false);
+  const startXRef = useRef(0);
+  const startYRef = useRef(0);
+  const lonRef = useRef(0);
+  const latRef = useRef(0);
+  const targetLonRef = useRef(0);
+  const targetLatRef = useRef(0);
+
+  useEffect(() => {
+    const style = document.createElement('style');
+    style.textContent = `
+      @import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,600;1,400&family=JetBrains+Mono:wght@100;300;400&display=swap');
+      :root {
+        --ink: #191816;
+        --paper: #F1ECE5;
+        --font-serif: 'Cormorant Garamond', serif;
+        --font-mono: 'JetBrains Mono', monospace;
+      }
+      * { box-sizing: border-box; margin: 0; padding: 0; cursor: crosshair; }
+      body, html { width: 100%; height: 100%; background-color: #F1ECE5; color: #191816; overflow: hidden; font-family: 'Cormorant Garamond', serif; }
+      .chat-history-scroll { flex-grow: 1; overflow-y: auto; padding-right: 1rem; scrollbar-width: none; }
+      .chat-history-scroll::-webkit-scrollbar { display: none; }
+      @keyframes fadeUp { to { opacity: 1; transform: translateY(0); } }
+      .message-anim { opacity: 0; transform: translateY(10px); animation: fadeUp 0.8s cubic-bezier(0.215, 0.61, 0.355, 1) forwards; }
+      textarea { width: 100%; background: transparent; border: none; color: #191816; font-family: 'Cormorant Garamond', serif; font-size: 1.2rem; line-height: 1.4; resize: none; outline: none; min-height: 80px; }
+      textarea::placeholder { color: #191816; opacity: 0.3; font-style: italic; }
+    `;
+    document.head.appendChild(style);
+    return () => document.head.removeChild(style);
+  }, []);
+
+  useEffect(() => {
+    const interval = setInterval(() => {
+      const d = new Date();
+      setEpochTime(Math.floor(d.getTime() / 10000).toString());
+    }, 1000);
+    return () => clearInterval(interval);
+  }, []);
+
+  useEffect(() => {
+    const grainCanvas = grainCanvasRef.current;
+    if (!grainCanvas) return;
+    const gCtx = grainCanvas.getContext('2d', { alpha: true });
+
+    function resizeGrain() {
+      grainCanvas.width = window.innerWidth;
+      grainCanvas.height = window.innerHeight;
+      renderGrain();
+    }
+
+    function renderGrain() {
+      const w = grainCanvas.width;
+      const h = grainCanvas.height;
+      const imgData = gCtx.createImageData(w, h);
+      const data = imgData.data;
+      for (let i = 0; i < data.length; i += 4) {
+        const val = Math.random() * 255;
+        const noise = val > 128 ? 255 : 220;
+        data[i] = noise;
+        data[i + 1] = noise;
+        data[i + 2] = noise;
+        data[i + 3] = 40;
+      }
+      gCtx.putImageData(imgData, 0, 0);
+    }
+
+    window.addEventListener('resize', resizeGrain);
+    resizeGrain();
+    return () => window.removeEventListener('resize', resizeGrain);
+  }, []);
+
+  useEffect(() => {
+    const THREE = window.THREE;
+    const gsap = window.gsap;
+    if (!THREE || !gsap) {
+      const timer = setTimeout(() => {
+        initThree();
+      }, 500);
+      return () => clearTimeout(timer);
+    }
+    initThree();
+
+    function initThree() {
+      const THREE = window.THREE;
+      const gsap = window.gsap;
+      if (!THREE || !gsap) return;
+
+      function createOrganicTexture(type) {
+        const size = 128;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        ctx.clearRect(0, 0, size, size);
+        ctx.strokeStyle = '#191816';
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        const drawWobblyLine = (x1, y1, x2, y2, weight) => {
+          ctx.lineWidth = weight;
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          const steps = 6;
+          for (let i = 1; i <= steps; i++) {
+            const t = i / steps;
+            const x = x1 + (x2 - x1) * t + (Math.random() - 0.5) * 3;
+            const y = y1 + (y2 - y1) * t + (Math.random() - 0.5) * 3;
+            ctx.lineTo(x, y);
+          }
+          ctx.stroke();
+        };
+
+        const center = size / 2;
+        if (type === 'asterisk') {
+          const r = size * 0.35;
+          drawWobblyLine(center, center - r, center, center + r, 4);
+          drawWobblyLine(center - r, center, center + r, center, 4);
+          const r2 = r * 0.7;
+          drawWobblyLine(center - r2, center - r2, center + r2, center + r2, 3);
+          drawWobblyLine(center - r2, center + r2, center + r2, center - r2, 3);
+        } else if (type === 'crescent') {
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.arc(center + 10, center, size * 0.3, Math.PI * -0.4, Math.PI * 0.4, false);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(center, center, size * 0.4, Math.PI * -0.3, Math.PI * 0.3, false);
+          ctx.stroke();
+        } else if (type === 'dot') {
+          drawWobblyLine(center - 2, center, center + 2, center, 6);
+          drawWobblyLine(center, center - 2, center, center + 2, 6);
+        }
+
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.minFilter = THREE.LinearMipmapLinearFilter;
+        return tex;
+      }
+
+      const texAsterisk = createOrganicTexture('asterisk');
+      const texCrescent = createOrganicTexture('crescent');
+      const texDot = createOrganicTexture('dot');
+
+      const scene = new THREE.Scene();
+      scene.background = new THREE.Color('#F1ECE5');
+
+      const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 1, 2000);
+      camera.position.set(0, 0, 0.1);
+
+      const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      const webglContainer = containerRef.current;
+      if (!webglContainer) return;
+      webglContainer.appendChild(renderer.domElement);
+
+      threeRef.current = { scene, camera, renderer, THREE, gsap };
+
+      const starCount = 1000;
+      const radius = 500;
+      const group = new THREE.Group();
+      scene.add(group);
+      groupRef.current = group;
+
+      const materials = [
+        new THREE.SpriteMaterial({ map: texAsterisk, color: 0xffffff, sizeAttenuation: true, transparent: true }),
+        new THREE.SpriteMaterial({ map: texCrescent, color: 0xffffff, sizeAttenuation: true, transparent: true }),
+        new THREE.SpriteMaterial({ map: texDot, color: 0xffffff, sizeAttenuation: true, transparent: true })
+      ];
+
+      const pad = (n, w) => n.toString().padStart(w, '0');
+      const getRA = () => `${pad(Math.floor(Math.random() * 24), 2)}h ${pad(Math.floor(Math.random() * 60), 2)}m`;
+      const getDec = () => `${Math.random() > 0.5 ? '+' : '-'}${pad(Math.floor(Math.random() * 90), 2)}°`;
+
+      const localStars = [];
+      for (let i = 0; i < starCount; i++) {
+        const rand = Math.random();
+        let mat = materials[2];
+        let baseSize = 8;
+        if (rand > 0.95) { mat = materials[1]; baseSize = 15; }
+        else if (rand > 0.7) { mat = materials[0]; baseSize = 12; }
+
+        const sprite = new THREE.Sprite(mat);
+
+        const theta = Math.random() * Math.PI * 2;
+        const phi = Math.acos((Math.random() * 2) - 1);
+        const r = radius + (Math.random() - 0.5) * 100;
+
+        sprite.position.x = r * Math.sin(phi) * Math.cos(theta);
+        sprite.position.y = r * Math.sin(phi) * Math.sin(theta);
+        sprite.position.z = r * Math.cos(phi);
+
+        const scale = baseSize + (Math.random() * 5);
+        sprite.scale.set(scale, scale, 1);
+
+        sprite.userData = {
+          id: `SYS-${pad(i, 4)}`,
+          ra: getRA(),
+          dec: getDec(),
+          originalPos: sprite.position.clone(),
+          originalScale: sprite.scale.clone(),
+          traces: Math.floor(Math.random() * 5)
+        };
+
+        localStars.push(sprite);
+        group.add(sprite);
+      }
+      starsRef.current = localStars;
+
+      const raycaster = new THREE.Raycaster();
+      const mouse = new THREE.Vector2();
+
+      const handleMouseDown = (e) => {
+        if (currentStateRef.current !== 'EXPLORING') return;
+        const uiLayer = document.getElementById('ui-layer-react');
+        if (uiLayer && uiLayer.contains(e.target) && e.target !== uiLayer) return;
+
+        if (hoveredStarRef.current) {
+          initiateDescent(hoveredStarRef.current);
+        } else {
+          isDraggingRef.current = true;
+          startXRef.current = e.clientX;
+          startYRef.current = e.clientY;
+        }
+      };
+
+      const handleMouseMove = (e) => {
+        if (currentStateRef.current !== 'EXPLORING') {
+          setTooltipData(prev => ({ ...prev, visible: false }));
+          return;
+        }
+
+        if (isDraggingRef.current) {
+          const dx = e.clientX - startXRef.current;
+          const dy = e.clientY - startYRef.current;
+          targetLonRef.current += dx * 0.15;
+          targetLatRef.current += dy * 0.15;
+          targetLatRef.current = Math.max(-85, Math.min(85, targetLatRef.current));
+          startXRef.current = e.clientX;
+          startYRef.current = e.clientY;
+        }
+
+        mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
+        mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
+
+        raycaster.setFromCamera(mouse, camera);
+        raycaster.params.Sprite = raycaster.params.Sprite || {};
+        raycaster.params.Sprite.threshold = 5;
+        const intersects = raycaster.intersectObjects(group.children);
+
+        if (intersects.length > 0 && !isDraggingRef.current) {
+          const hit = intersects[0].object;
+          if (hoveredStarRef.current !== hit) {
+            if (hoveredStarRef.current) {
+              gsap.to(hoveredStarRef.current.scale, {
+                x: hoveredStarRef.current.userData.originalScale.x,
+                y: hoveredStarRef.current.userData.originalScale.y,
+                duration: 0.3
+              });
+            }
+            hoveredStarRef.current = hit;
+            gsap.to(hoveredStarRef.current.scale, {
+              x: hoveredStarRef.current.userData.originalScale.x * 1.5,
+              y: hoveredStarRef.current.userData.originalScale.y * 1.5,
+              duration: 0.3
+            });
+            setHudStatus({ label: 'TARGET ACQUIRED', value: hit.userData.id });
+          }
+
+          setTooltipData({
+            visible: true,
+            x: e.clientX,
+            y: e.clientY,
+            id: `ID: ${hit.userData.id}`,
+            coord: `RA: ${hit.userData.ra} DEC: ${hit.userData.dec}`
+          });
+        } else {
+          if (hoveredStarRef.current) {
+            gsap.to(hoveredStarRef.current.scale, {
+              x: hoveredStarRef.current.userData.originalScale.x,
+              y: hoveredStarRef.current.userData.originalScale.y,
+              duration: 0.3
+            });
+            hoveredStarRef.current = null;
+            setHudStatus({ label: 'OBSERVATION DECK', value: 'AWAITING INPUT' });
+          }
+          setTooltipData(prev => ({ ...prev, visible: false }));
+        }
+      };
+
+      const handleMouseUp = () => { isDraggingRef.current = false; };
+
+      const handleWheel = (e) => {
+        if (currentStateRef.current === 'EXPLORING') {
+          camera.fov += e.deltaY * 0.05;
+          camera.fov = Math.max(30, Math.min(100, camera.fov));
+          camera.updateProjectionMatrix();
+        }
+      };
+
+      document.addEventListener('mousedown', handleMouseDown);
+      document.addEventListener('mousemove', handleMouseMove);
+      document.addEventListener('mouseup', handleMouseUp);
+      document.addEventListener('wheel', handleWheel);
+
+      function initiateDescent(star) {
+        currentStateRef.current = 'TRANSITIONING';
+        setCurrentState('TRANSITIONING');
+        activeStarRef.current = star;
+        setTooltipData(prev => ({ ...prev, visible: false }));
+
+        const targetPos = star.position.clone();
+        const dummyCamera = camera.clone();
+        dummyCamera.lookAt(targetPos);
+
+        const startQuat = camera.quaternion.clone();
+        const endQuat = dummyCamera.quaternion.clone();
+
+        gsap.to({}, {
+          duration: 1.2,
+          ease: "power3.inOut",
+          onUpdate: function () {
+            camera.quaternion.slerpQuaternions(startQuat, endQuat, this.progress());
+          },
+          onComplete: () => {
+            const dist = 50;
+            const vector = new THREE.Vector3(-0.4, 0, -1).unproject(camera);
+            vector.sub(camera.position).normalize();
+            const finalPos = camera.position.clone().add(vector.multiplyScalar(dist));
+
+            gsap.to(star.position, {
+              x: finalPos.x,
+              y: finalPos.y,
+              z: finalPos.z,
+              duration: 1.5,
+              ease: "power2.out"
+            });
+
+            gsap.to(star.scale, {
+              x: 30,
+              y: 30,
+              duration: 1.5,
+              ease: "power2.out",
+              onComplete: openLedger
+            });
+          }
+        });
+      }
+
+      function openLedger() {
+        currentStateRef.current = 'READING';
+        setCurrentState('READING');
+        const star = activeStarRef.current;
+
+        setStarMeta({
+          id: star.userData.id,
+          coord: `${star.userData.ra} / ${star.userData.dec}`,
+          traces: `${star.userData.traces} FRAGMENTS`
+        });
+
+        setTraceInput('');
+
+        const phrases = [
+          "Coordinates verified. The alignment was brief but absolute.",
+          "A momentary fracture in the silence. Documenting the resonance.",
+          "Dust accumulation normal. Awaiting further transit.",
+          "Observed a slight deviation in trajectory. Noted for the epoch.",
+          "The ink refuses to dry in this sector. Remarkable."
+        ];
+
+        if (star.userData.traces === 0) {
+          setMessages([{ id: 'empty', empty: true }]);
+        } else {
+          const msgs = [];
+          for (let i = 0; i < star.userData.traces; i++) {
+            const phrase = phrases[Math.floor(Math.random() * phrases.length)];
+            const epoch = 1718000 + Math.floor(Math.random() * 900);
+            msgs.push({ id: `msg-${i}`, delay: i * 0.1, author: 'SYS.LOG // ARCHIVE', epoch, content: phrase });
+          }
+          setMessages(msgs);
+        }
+
+        setLedgerActive(true);
+        setHudStatus({ label: 'MODE', value: 'INSCRIBING' });
+      }
+
+      threeRef.current.initiateDescent = initiateDescent;
+      threeRef.current.openLedger = openLedger;
+
+      const clock = new THREE.Clock();
+
+      function animate() {
+        requestAnimationFrame(animate);
+        clock.getDelta();
+
+        if (currentStateRef.current === 'EXPLORING') {
+          lonRef.current += (targetLonRef.current - lonRef.current) * 0.1;
+          latRef.current += (targetLatRef.current - latRef.current) * 0.1;
+
+          const phi = THREE.MathUtils.degToRad(90 - latRef.current);
+          const theta = THREE.MathUtils.degToRad(lonRef.current);
+
+          const targetPosition = new THREE.Vector3();
+          targetPosition.setFromSphericalCoords(1, phi, theta);
+          camera.lookAt(targetPosition);
+
+          group.rotation.y += 0.0005;
+          group.rotation.z += 0.0002;
+        }
+
+        renderer.render(scene, camera);
+      }
+
+      const handleResize = () => {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+      };
+      window.addEventListener('resize', handleResize);
+
+      animate();
+
+      return () => {
+        document.removeEventListener('mousedown', handleMouseDown);
+        document.removeEventListener('mousemove', handleMouseMove);
+        document.removeEventListener('mouseup', handleMouseUp);
+        document.removeEventListener('wheel', handleWheel);
+        window.removeEventListener('resize', handleResize);
+        if (webglContainer && renderer.domElement && webglContainer.contains(renderer.domElement)) {
+          webglContainer.removeChild(renderer.domElement);
+        }
+        renderer.dispose();
+      };
+    }
+  }, []);
+
+  const handleAscend = () => {
+    if (currentStateRef.current !== 'READING') return;
+    const { gsap, camera } = threeRef.current;
+    const THREE = window.THREE;
+    const star = activeStarRef.current;
+
+    const input = traceInput.trim();
+    if (input !== '') {
+      star.userData.traces++;
+    }
+
+    currentStateRef.current = 'TRANSITIONING';
+    setCurrentState('TRANSITIONING');
+    setLedgerActive(false);
+
+    gsap.to(star.position, {
+      x: star.userData.originalPos.x,
+      y: star.userData.originalPos.y,
+      z: star.userData.originalPos.z,
+      duration: 1.5,
+      ease: "power2.inOut"
+    });
+
+    gsap.to(star.scale, {
+      x: star.userData.originalScale.x,
+      y: star.userData.originalScale.y,
+      duration: 1.5,
+      ease: "power2.inOut",
+      onComplete: () => {
+        currentStateRef.current = 'EXPLORING';
+        setCurrentState('EXPLORING');
+        activeStarRef.current = null;
+        setHudStatus({ label: 'OBSERVATION DECK', value: 'AWAITING INPUT' });
+
+        const vector = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
+        latRef.current = Math.max(-85, Math.min(85, Math.asin(vector.y) * 180 / Math.PI));
+        lonRef.current = Math.atan2(vector.x, vector.z) * 180 / Math.PI;
+        targetLatRef.current = latRef.current;
+        targetLonRef.current = lonRef.current;
+      }
+    });
+  };
+
+  const ledgerPanelStyle = {
+    width: '420px',
+    height: '80vh',
+    borderLeft: '1px solid #191816',
+    paddingLeft: '3rem',
+    display: 'flex',
+    flexDirection: 'column',
+    pointerEvents: 'auto',
+    opacity: ledgerActive ? 1 : 0,
+    transform: ledgerActive ? 'translateX(0)' : 'translateX(40px)',
+    transition: 'all 1.2s cubic-bezier(0.76, 0, 0.24, 1)'
+  };
+
+  return (
+    <div style={{ position: 'relative', width: '100vw', height: '100vh', overflow: 'hidden', background: '#F1ECE5' }}>
+      {/* Structural Lines */}
+      <div style={{ position: 'absolute', background: '#191816', opacity: 0.1, pointerEvents: 'none', width: '1px', height: '100vh', top: 0, left: '33%', zIndex: 2 }} />
+      <div style={{ position: 'absolute', background: '#191816', opacity: 0.1, pointerEvents: 'none', height: '1px', width: '100vw', left: 0, bottom: '33%', zIndex: 2 }} />
+
+      {/* HUD Top Left */}
+      <div style={{
+        position: 'absolute', zIndex: 20, fontFamily: "'JetBrains Mono', monospace", fontSize: '10px',
+        textTransform: 'uppercase', letterSpacing: '0.2em', color: '#191816', pointerEvents: 'none',
+        top: '2rem', left: '2rem'
+      }}>
+        <span style={{ opacity: 0.5, marginBottom: '4px', display: 'block', fontSize: '8px' }}>{hudStatus.label}</span>
+        <span>{hudStatus.value}</span>
+      </div>
+
+      {/* HUD Bottom Right */}
+      <div style={{
+        position: 'absolute', zIndex: 20, fontFamily: "'JetBrains Mono', monospace", fontSize: '10px',
+        textTransform: 'uppercase', letterSpacing: '0.2em', color: '#191816', pointerEvents: 'none',
+        bottom: '2rem', right: '2rem', textAlign: 'right'
+      }}>
+        <span style={{ opacity: 0.5, marginBottom: '4px', display: 'block', fontSize: '8px' }}>EPOCH</span>
+        <span>{epochTime}</span>
+      </div>
+
+      {/* Reticle */}
+      <div style={{
+        position: 'fixed', top: '50%', left: '50%', width: '40px', height: '40px',
+        transform: 'translate(-50%, -50%)', zIndex: 10, pointerEvents: 'none',
+        opacity: currentState === 'READING' ? 0 : 1, transition: 'opacity 0.5s ease'
+      }}>
+        <div style={{ position: 'absolute', top: '50%', left: 0, width: '100%', height: '1px', background: '#191816', transform: 'translateY(-50%)', opacity: 0.2 }} />
+        <div style={{ position: 'absolute', left: '50%', top: 0, width: '1px', height: '100%', background: '#191816', transform: 'translateX(-50%)', opacity: 0.2 }} />
+      </div>
+
+      {/* Star Tooltip */}
+      <div style={{
+        position: 'absolute', zIndex: 30, fontFamily: "'JetBrains Mono', monospace", fontSize: '11px',
+        letterSpacing: '0.1em', pointerEvents: 'none', opacity: tooltipData.visible ? 1 : 0,
+        transition: 'opacity 0.2s', transform: 'translate(15px, -15px)', whiteSpace: 'nowrap',
+        left: tooltipData.x, top: tooltipData.y, color: '#191816'
+      }}>
+        <span style={{ display: 'block', fontWeight: 'bold', marginBottom: '2px' }}>{tooltipData.id}</span>
+        <span style={{ display: 'block', opacity: 0.6, fontSize: '9px' }}>{tooltipData.coord}</span>
+      </div>
+
+      {/* WebGL Container */}
+      <div ref={containerRef} style={{ position: 'absolute', top: 0, left: 0, width: '100%', height: '100%', zIndex: 1 }} />
+
+      {/* Grain Canvas */}
+      <canvas ref={grainCanvasRef} style={{
+        position: 'absolute', top: 0, left: 0, width: '100%', height: '100%',
+        zIndex: 100, pointerEvents: 'none', mixBlendMode: 'multiply', opacity: 0.6
+      }} />
+
+      {/* UI Layer */}
+      <main id="ui-layer-react" style={{
+        position: 'absolute', top: 0, left: 0, width: '100%', height: '100%',
+        zIndex: 40, pointerEvents: 'none', display: 'flex', alignItems: 'center',
+        justifyContent: 'flex-end', padding: '4rem'
+      }}>
+        <div style={ledgerPanelStyle}>
+          {/* Ledger Header */}
+          <header style={{
+            borderBottom: '1px solid #191816', paddingBottom: '2rem', marginBottom: '2rem',
+            display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem'
+          }}>
+            <div style={{ display: 'flex', flexDirection: 'column' }}>
+              <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: '8px', textTransform: 'uppercase', letterSpacing: '0.2em', opacity: 0.5, marginBottom: '0.5rem' }}>Designation</span>
+              <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: '12px', letterSpacing: '0.05em' }}>{starMeta.id}</span>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column' }}>
+              <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: '8px', textTransform: 'uppercase', letterSpacing: '0.2em', opacity: 0.5, marginBottom: '0.5rem' }}>Coordinates</span>
+              <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: '12px', letterSpacing: '0.05em' }}>{starMeta.coord}</span>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gridColumn: 'span 2' }}>
+              <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: '8px', textTransform: 'uppercase', letterSpacing: '0.2em', opacity: 0.5, marginBottom: '0.5rem' }}>Recorded Traces</span>
+              <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: '12px', letterSpacing: '0.05em' }}>{starMeta.traces}</span>
+            </div>
+          </header>
+
+          {/* Chat History */}
+          <div className="chat-history-scroll" ref={chatHistoryRef}>
+            {messages.map((msg) => {
+              if (msg.empty) {
+                return (
+                  <div key={msg.id} style={{ marginBottom: '2.5rem', opacity: 0.5 }}>
+                    <div style={{ fontSize: '1rem', lineHeight: 1.4, letterSpacing: '0.02em', fontStyle: 'italic' }}>
+                      The void is silent here. No marks recorded.
+                    </div>
+                  </div>
+                );
+              }
+              return (
+                <div key={msg.id} className="message-anim" style={{ marginBottom: '2.5rem', animationDelay: `${msg.delay}s` }}>
+                  <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: '9px', opacity: 0.4, marginBottom: '0.5rem', display: 'flex', justifyContent: 'space-between' }}>
+                    <span>{msg.author}</span>
+                    <span>EPOCH {msg.epoch}</span>
+                  </div>
+                  <div style={{ fontSize: '1.2rem', lineHeight: 1.4, letterSpacing: '0.02em' }}>{msg.content}</div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Chat Input */}
+          <div style={{ marginTop: '2rem', paddingTop: '2rem', borderTop: '1px solid rgba(25, 24, 22, 0.2)', position: 'relative' }}>
+            <div style={{ position: 'relative' }}>
+              <textarea
+                value={traceInput}
+                onChange={(e) => setTraceInput(e.target.value)}
+                placeholder="Inscribe a trace into the void..."
+              />
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '1rem' }}>
+              <div style={{ fontSize: '24px', lineHeight: 1, userSelect: 'none', fontFamily: "'Cormorant Garamond', serif" }}>✶</div>
+              <AscendButton onClick={handleAscend} />
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  );
+};
+
+const AscendButton = ({ onClick }) => {
+  const [hovered, setHovered] = useState(false);
+
+  return (
+    <button
+      onClick={onClick}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      style={{
+        background: hovered ? '#191816' : 'transparent',
+        border: '1px solid #191816',
+        color: hovered ? '#F1ECE5' : '#191816',
+        fontFamily: "'JetBrains Mono', monospace",
+        fontSize: '10px',
+        textTransform: 'uppercase',
+        letterSpacing: '0.2em',
+        padding: '0.8rem 1.5rem',
+        cursor: 'pointer',
+        transition: 'all 0.3s ease',
+        position: 'relative',
+        overflow: 'hidden'
+      }}
+    >
+      Ascend Fragment
+    </button>
+  );
+};
+
+export default App;

@@ -5,12 +5,23 @@
 
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { Send, X, Sparkles } from 'lucide-react';
+import { Send, X, Sparkles, Loader2, Lock } from 'lucide-react';
+import { initAuth, getUid, loadStarMessages, saveMessage, getGlowingStarIds, loadActiveTopicPack, insertTopicPack, type StarWishDoc, type TopicPackDoc } from './supabase';
 
 const W = 4000;
 const NUM_STARS = 1000;
 
-const TOPICS = [
+function hashCode(str: string): number {
+  let hash = 0;
+  for (let i = 0, len = str.length; i < len; i++) {
+    let chr = str.charCodeAt(i);
+    hash = (hash << 5) - hash + chr;
+    hash |= 0;
+  }
+  return Math.abs(hash);
+}
+
+const FALLBACK_TOPICS = [
   { zh: "如果人类可以冬眠，你会选择在哪个世纪醒来？", en: "If humans could hibernate, which century would you wake up in?" },
   { zh: "假如重力突然消失5分钟，你第一件事做什么？", en: "If gravity disappeared for 5 minutes, what's the first thing you'd do?" },
   { zh: "如果云朵是有味道的，你觉得今天的云是什么味？", en: "If clouds had flavors, what would today's cloud taste like?" },
@@ -25,7 +36,7 @@ const TOPICS = [
   { zh: "假如明天世界末日，你今天晚上吃什么？", en: "If the world ends tomorrow, what's for dinner tonight?" },
   { zh: "如果情绪有颜色，你现在的颜色是什么？", en: "If emotions had colors, what color are you right now?" },
   { zh: "如果你可以和十年前的自己通一分钟电话，你会说什么？", en: "If you had a 1-minute call with your past self from 10 years ago, what would you say?" },
-  { zh: "假如你可以变成任何一种自然现象，你想变成什么？", en: "If you could become any natural phenomenon, what would you be?" },
+  { zh: "假如你可以变成任何一种自然现象，你希望是什么？", en: "If you could become any natural phenomenon, what would you be?" },
   { zh: "如果有一扇任意门，你现在最想去哪里？", en: "If you had a magic door to anywhere, where would you go right now?" },
   { zh: "假如你可以和历史上的任何一个人共进晚餐，你会选谁？", en: "If you could have dinner with any historical figure, who would it be?" },
   { zh: "如果你能听懂一种物品的语言，你希望是什么？", en: "If you could understand the language of one object, what would it be?" },
@@ -33,13 +44,13 @@ const TOPICS = [
   { zh: "假如你可以把一段记忆存进漂流瓶，你会存哪一段？", en: "If you could put one memory in a message in a bottle, which would it be?" }
 ];
 
-interface Message {
+export interface Message {
   id: string;
   text: string;
-  sender: 'me' | 'other';
+  user_id: string; // Using user_id directly from Supabase
 }
 
-interface StarData {
+export interface StarData {
   id: number;
   x: number;
   y: number;
@@ -90,6 +101,371 @@ const getBezier = (p0: number, p1: number, p2: number, t: number) => {
   return (1 - t) * (1 - t) * p0 + 2 * (1 - t) * t * p1 + t * t * p2;
 };
 
+const PASSWORD_NORMAL = '0114';
+const PASSWORD_ADMIN = '1221';
+
+function PasswordGate({ onUnlock }: { onUnlock: (isAdmin: boolean) => void }) {
+  const [digits, setDigits] = useState<string[]>(['', '', '', '']);
+  const [shake, setShake] = useState(false);
+  const inputRefs = useRef<(HTMLInputElement | null)[]>([]);
+
+  useEffect(() => {
+    inputRefs.current[0]?.focus();
+  }, []);
+
+  const handleChange = (index: number, value: string) => {
+    if (!/^\d*$/.test(value)) return;
+    const newDigits = [...digits];
+    newDigits[index] = value.slice(-1);
+    setDigits(newDigits);
+
+    if (value && index < 3) {
+      inputRefs.current[index + 1]?.focus();
+    }
+
+    // Check password when all digits entered
+    if (index === 3 && value) {
+      const code = [...newDigits.slice(0, 3), value.slice(-1)].join('');
+      if (code === PASSWORD_NORMAL) {
+        setTimeout(() => onUnlock(false), 300);
+      } else if (code === PASSWORD_ADMIN) {
+        setTimeout(() => onUnlock(true), 300);
+      } else {
+        setShake(true);
+        setTimeout(() => {
+          setShake(false);
+          setDigits(['', '', '', '']);
+          inputRefs.current[0]?.focus();
+        }, 500);
+      }
+    }
+  };
+
+  const handleKeyDown = (index: number, e: React.KeyboardEvent) => {
+    if (e.key === 'Backspace' && !digits[index] && index > 0) {
+      inputRefs.current[index - 1]?.focus();
+    }
+  };
+
+  const handlePaste = (e: React.ClipboardEvent) => {
+    const pastedData = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, 4);
+    if (pastedData.length === 4) {
+      e.preventDefault();
+      setDigits(pastedData.split(''));
+      if (pastedData === PASSWORD_NORMAL) {
+        setTimeout(() => onUnlock(false), 300);
+      } else if (pastedData === PASSWORD_ADMIN) {
+        setTimeout(() => onUnlock(true), 300);
+      } else {
+        setShake(true);
+        setTimeout(() => {
+          setShake(false);
+          setDigits(['', '', '', '']);
+          inputRefs.current[0]?.focus();
+        }, 500);
+      }
+    }
+  };
+
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      className="fixed inset-0 bg-[#05050a] flex flex-col items-center justify-center z-50"
+    >
+      {/* Floating particles background */}
+      <div className="absolute inset-0 overflow-hidden">
+        {Array.from({ length: 30 }).map((_, i) => (
+          <motion.div
+            key={i}
+            className="absolute w-1 h-1 rounded-full bg-white/20"
+            style={{
+              left: `${Math.random() * 100}%`,
+              top: `${Math.random() * 100}%`,
+            }}
+            animate={{
+              y: [0, -30, 0],
+              opacity: [0.1, 0.4, 0.1],
+            }}
+            transition={{
+              duration: 3 + Math.random() * 4,
+              repeat: Infinity,
+              delay: Math.random() * 3,
+            }}
+          />
+        ))}
+      </div>
+
+      <motion.div
+        initial={{ y: 20, opacity: 0 }}
+        animate={{ y: 0, opacity: 1 }}
+        transition={{ delay: 0.2 }}
+        className="relative z-10 flex flex-col items-center"
+      >
+        <motion.div
+          className="mb-8 p-4 rounded-full border border-white/10 bg-white/5"
+          animate={{ boxShadow: ['0 0 20px rgba(255,215,0,0)', '0 0 20px rgba(255,215,0,0.15)', '0 0 20px rgba(255,215,0,0)'] }}
+          transition={{ duration: 3, repeat: Infinity }}
+        >
+          <Lock className="text-white/60" size={28} />
+        </motion.div>
+
+        <h1 className="text-white/80 text-lg font-extralight tracking-[0.3em] mb-2">
+          星 空 密 码
+        </h1>
+        <p className="text-white/30 text-xs font-extralight tracking-widest mb-10">
+          输入密码，开启星空之旅
+        </p>
+
+        <motion.div
+          className="flex gap-4"
+          animate={shake ? { x: [-12, 12, -8, 8, -4, 4, 0] } : {}}
+          transition={{ duration: 0.4 }}
+        >
+          {digits.map((digit, i) => (
+            <input
+              key={i}
+              ref={(el) => { inputRefs.current[i] = el; }}
+              type="tel"
+              inputMode="numeric"
+              maxLength={1}
+              value={digit}
+              onChange={(e) => handleChange(i, e.target.value)}
+              onKeyDown={(e) => handleKeyDown(i, e)}
+              onPaste={handlePaste}
+              aria-label={`Digit ${i + 1}`}
+              className={`w-14 h-16 text-center text-2xl font-light rounded-xl border bg-white/5 text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-white/30 transition-all duration-300 ${
+                shake
+                  ? 'border-red-400/50 bg-red-500/10'
+                  : digit
+                    ? 'border-yellow-400/30 bg-yellow-500/5 shadow-[0_0_15px_rgba(255,215,0,0.1)]'
+                    : 'border-white/10'
+              }`}
+            />
+          ))}
+        </motion.div>
+
+        <motion.p
+          className="mt-8 text-white/20 text-[10px] tracking-[0.2em] font-extralight"
+          animate={{ opacity: [0.2, 0.5, 0.2] }}
+          transition={{ duration: 4, repeat: Infinity }}
+        >
+          ✦ ENTER THE STARLIGHT ✦
+        </motion.p>
+      </motion.div>
+    </motion.div>
+  );
+}
+
+function WelcomeScreen({ onComplete }: { onComplete: () => void }) {
+  useEffect(() => {
+    const timer = setTimeout(onComplete, 3500);
+    return () => clearTimeout(timer);
+  }, [onComplete]);
+
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.8 }}
+      className="fixed inset-0 bg-[#05050a] flex items-center justify-center z-50"
+    >
+      <div className="text-center">
+        <motion.h1
+          initial={{ opacity: 0, y: 20, scale: 0.9 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          transition={{ delay: 0.3, duration: 1, ease: 'easeOut' }}
+          className="text-5xl md:text-7xl font-extralight text-white tracking-[0.2em]"
+        >
+          hi{' '}
+          <span className="bg-gradient-to-r from-yellow-200 via-amber-300 to-yellow-200 bg-clip-text text-transparent">
+            susie
+          </span>
+        </motion.h1>
+
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          transition={{ delay: 1.2, duration: 1 }}
+          className="mt-6 flex items-center justify-center gap-3"
+        >
+          <motion.span
+            className="text-white/30 text-sm font-extralight tracking-[0.3em]"
+            animate={{ opacity: [0.3, 0.7, 0.3] }}
+            transition={{ duration: 2, repeat: Infinity }}
+          >
+            ✦ 星空为你而亮 ✦
+          </motion.span>
+        </motion.div>
+
+        {/* Sparkle dots */}
+        {Array.from({ length: 8 }).map((_, i) => (
+          <motion.div
+            key={i}
+            className="absolute w-1 h-1 rounded-full bg-yellow-300/40"
+            style={{
+              left: `${30 + Math.random() * 40}%`,
+              top: `${30 + Math.random() * 40}%`,
+            }}
+            initial={{ opacity: 0, scale: 0 }}
+            animate={{ opacity: [0, 0.8, 0], scale: [0, 1, 0] }}
+            transition={{
+              duration: 1.5,
+              delay: 0.5 + i * 0.2,
+              repeat: Infinity,
+              repeatDelay: 2,
+            }}
+          />
+        ))}
+      </div>
+    </motion.div>
+  );
+}
+
+function AdminPanel({ onClose }: { onClose: () => void }) {
+  const [inputText, setInputText] = useState('');
+  const [apiKey, setApiKey] = useState(() => localStorage.getItem('admin_gemini_key') || '');
+  const [publishing, setPublishing] = useState(false);
+  const [statusMsg, setStatusMsg] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
+
+  const handlePublish = async () => {
+    try {
+      setErrorMsg('');
+      setStatusMsg('');
+      const lines = inputText.split('\\n').map(l => l.trim()).filter(l => l);
+      if (lines.length === 0) {
+        throw new Error('请输入至少一行中文问题。');
+      }
+      if (!apiKey) {
+        throw new Error('必须输入大模型 API Key 才能自动翻译。');
+      }
+
+      setPublishing(true);
+      localStorage.setItem('admin_gemini_key', apiKey);
+      setStatusMsg('🚀 正在调用 Gemini 返回翻译并格式化...');
+
+      const prompt = `Translate the following Chinese questions to English, and return a JSON array of objects. Each object must have "zh" and "en" string properties. 
+Only return the valid JSON, no markdown formatting, no extra text.
+Questions:
+${lines.join('\\n')}`;
+
+      // Call Gemini 2.5 Flash API
+      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          contents: [{
+            parts: [{ text: prompt }]
+          }],
+          generationConfig: {
+            temperature: 0.3
+          }
+        })
+      });
+
+      if (!res.ok) {
+        const err = await res.text();
+        throw new Error(`Gemini 请求失败 (状态码: ${res.status}): ${err}`);
+      }
+
+      const data = await res.json();
+      let aiText = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      
+      // Attempt to clean markdown backticks if AI still includes them
+      if (aiText.startsWith('\`\`\`json')) aiText = aiText.substring(7);
+      if (aiText.startsWith('\`\`\`')) aiText = aiText.substring(3);
+      if (aiText.endsWith('\`\`\`')) aiText = aiText.substring(0, aiText.length - 3);
+      aiText = aiText.trim();
+
+      let parsed;
+      try {
+        parsed = JSON.parse(aiText);
+      } catch (e: any) {
+        throw new Error('AI 返回的数据无法解析为 JSON，请重试。返回内容: ' + aiText);
+      }
+      
+      if (!Array.isArray(parsed) || parsed.length === 0) {
+        throw new Error('翻译结果格式不对，必须是数组。');
+      }
+
+      setStatusMsg('🪐 正在保存至星空数据库...');
+      const now = new Date();
+      const pad = (n: number) => n.toString().padStart(2, '0');
+      const packId = `pack_${now.getFullYear()}${pad(now.getMonth()+1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+      
+      const dbRes = await insertTopicPack(packId, now.toISOString(), parsed);
+      if (dbRes) {
+        alert('发布成功！共上传了 ' + parsed.length + ' 道题。页面即将刷新！');
+        window.location.reload();
+      } else {
+        throw new Error('Supabase 写入失败。请确认是否开启了 topics_packs 的 INSERT RLS 权限。');
+      }
+    } catch (e: any) {
+      setErrorMsg(e.message);
+      setStatusMsg('');
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      className="fixed inset-0 z-[100] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+    >
+      <div className="bg-[#111116] border border-white/10 rounded-2xl p-6 w-full max-w-lg shadow-2xl flex flex-col items-center">
+        <div className="w-full flex justify-between items-center mb-4">
+          <h2 className="text-white text-lg font-light tracking-widest">发布新题库 (AI 自动翻译)</h2>
+          <button onClick={onClose} className="text-white/50 hover:text-white transition-colors" disabled={publishing}>
+            <X size={24} />
+          </button>
+        </div>
+        
+        <div className="w-full mb-4">
+          <label className="text-white/40 text-xs mb-1 block">Gemini API Key (存储在本地)</label>
+          <input
+            type="password"
+            value={apiKey}
+            onChange={(e) => setApiKey(e.target.value)}
+            className="w-full bg-white/5 border border-white/10 rounded-lg p-2 text-white/80 text-sm focus:outline-none focus:border-white/30"
+            placeholder="AIzaSy..."
+          />
+        </div>
+
+        <p className="w-full text-white/40 text-xs mb-2 font-light leading-relaxed">
+          不用再管 JSON 格式了！直接输入中文问题，**每行一道题**。<br/>
+          AI 会自动把它们翻译成英文，并打包写入星空。
+        </p>
+        <textarea
+          value={inputText}
+          onChange={(e) => setInputText(e.target.value)}
+          className="w-full h-40 bg-white/5 border border-white/10 rounded-xl p-3 text-white/80 text-sm leading-relaxed focus:outline-none focus:border-white/30 mb-4 resize-none"
+          placeholder="假如可以选择重来，你希望能保留什么记忆？\\n如果我们能一起去火星，你第一件事想干嘛？\\n..."
+        />
+        
+        {statusMsg && <p className="w-full text-blue-400 text-xs mb-4 text-center">{statusMsg}</p>}
+        {errorMsg && <p className="w-full text-red-400 text-xs mb-4">{errorMsg}</p>}
+        
+        <button
+          onClick={handlePublish}
+          disabled={publishing || !inputText.trim() || !apiKey.trim()}
+          className="w-full py-3 rounded-full bg-blue-600/80 hover:bg-blue-600 focus-visible:ring-2 focus-visible:ring-white border border-blue-400/50 text-white font-light tracking-widest transition-colors disabled:opacity-50 flex justify-center items-center gap-2"
+        >
+          {publishing && <Loader2 className="animate-spin" size={18} />}
+          {publishing ? '处理中...' : '自动翻译并发布'}
+        </button>
+      </div>
+    </motion.div>
+  );
+}
+
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const starsRef = useRef<StarData[]>([]);
@@ -100,27 +476,35 @@ export default function App() {
   const touchStartRef = useRef({ x: 0, y: 0 });
   const chatVisibleRef = useRef(false);
 
+  const [appPhase, setAppPhase] = useState<'locked' | 'welcome' | 'app'>('locked');
   const [chatVisible, setChatVisible] = useState(false);
   const [selectedStar, setSelectedStar] = useState<StarData | null>(null);
   const [inputValue, setInputValue] = useState('');
-  const [language, setLanguage] = useState<'en' | 'zh'>('en');
+  const [language, setLanguage] = useState<'en' | 'zh'>('zh');
+  const [authReady, setAuthReady] = useState(false);
+  const [loadingMessages, setLoadingMessages] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [showAdminPanel, setShowAdminPanel] = useState(false);
+  const activePackRef = useRef<TopicPackDoc | null>(null);
+
 
   // Sync ref
   useEffect(() => {
     chatVisibleRef.current = chatVisible;
   }, [chatVisible]);
 
-  // Init stars
+  // Init CloudBase auth + stars
   useEffect(() => {
     const height = window.innerHeight;
     const stars: StarData[] = Array.from({ length: NUM_STARS }).map((_, i) => ({
       id: i,
       x: Math.random() * W,
-      y: Math.random() * (height * 0.75), // Keep them in the sky
+      y: Math.random() * (height * 0.75),
       size: Math.random() * 2 + 1,
       phase: Math.random() * Math.PI * 2,
-      speed: Math.random() * 0.01 + 0.005, // Slower twinkling
-      topic: TOPICS[Math.floor(Math.random() * TOPICS.length)],
+      speed: Math.random() * 0.01 + 0.005,
+      topic: FALLBACK_TOPICS[Math.floor(Math.random() * FALLBACK_TOPICS.length)],
       messages: [],
       isGlowing: false,
       connections: [],
@@ -130,8 +514,6 @@ export default function App() {
       animStartY: 0,
       animCurveDir: Math.random() > 0.5 ? 1 : -1,
     }));
-
-    // Pre-calculate connections for the "net" look
     stars.forEach((star) => {
       star.connections = stars
         .filter((s) => s.id !== star.id)
@@ -147,6 +529,32 @@ export default function App() {
     });
 
     starsRef.current = stars;
+
+    // Init auth and load glowing stars & topics
+    initAuth().then(async () => {
+      setAuthReady(true);
+      try {
+        const [glowIds, activePack] = await Promise.all([
+          getGlowingStarIds(),
+          loadActiveTopicPack(),
+        ]);
+        activePackRef.current = activePack;
+        starsRef.current.forEach((star) => {
+          if (glowIds.has(star.id)) {
+            star.isGlowing = true;
+          }
+          if (activePack && activePack.topics.length > 0) {
+            const index = hashCode(`${activePack.pack_id}_${star.id}`) % activePack.topics.length;
+            star.topic = activePack.topics[index];
+          }
+        });
+      } catch (e) {
+        console.error('Failed to load initial data:', e);
+      }
+    }).catch((e) => {
+      console.error('Auth init failed:', e);
+      setAuthReady(true); // Still allow using the app
+    });
   }, []);
 
   // Canvas loop
@@ -160,8 +568,11 @@ export default function App() {
 
     const handleResize = () => {
       const dpr = window.devicePixelRatio || 1;
-      canvas.width = window.innerWidth * dpr;
-      canvas.height = window.innerHeight * dpr;
+      const screenW = window.innerWidth;
+      const screenH = window.innerHeight;
+      canvas.width = screenW * dpr;
+      canvas.height = screenH * dpr;
+      ctx.resetTransform();
       ctx.scale(dpr, dpr);
     };
     window.addEventListener('resize', handleResize);
@@ -171,14 +582,12 @@ export default function App() {
       const screenW = window.innerWidth;
       const screenH = window.innerHeight;
 
-      // Clear
       ctx.clearRect(0, 0, screenW, screenH);
 
-      // Handle camera physics
       if (!isDraggingRef.current) {
         cameraXRef.current -= velocityRef.current;
-        velocityRef.current *= 0.92; // Friction
-        cameraXRef.current += 0.1; // Constant slow movement to the left
+        velocityRef.current *= 0.92;
+        cameraXRef.current += 0.1;
       }
       cameraXRef.current = ((cameraXRef.current % W) + W) % W;
 
@@ -190,43 +599,37 @@ export default function App() {
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.05)';
       ctx.lineWidth = 1;
 
-      // Latitudes
       for (let i = 0; i < 5; i++) {
         ctx.beginPath();
         ctx.arc(earthCx, earthCy, earthRadius - i * 40, Math.PI + 0.2, Math.PI * 2 - 0.2);
         ctx.stroke();
       }
 
-      // Longitudes
       for (let i = -6; i <= 6; i++) {
         ctx.beginPath();
         const angle = -Math.PI / 2 + (i * 0.12);
         const startX = earthCx + Math.cos(angle) * earthRadius;
         const startY = earthCy + Math.sin(angle) * earthRadius;
-
         ctx.moveTo(startX, startY);
         ctx.quadraticCurveTo(earthCx + i * 80, earthCy - earthRadius / 2, earthCx, earthCy);
         ctx.stroke();
       }
 
-      // Draw connections (Lines)
+      // Draw connections
       ctx.setLineDash([2, 4]);
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
       ctx.lineWidth = 1;
       starsRef.current.forEach((star) => {
         if (star.animState !== 'idle') return;
-
         let dx = star.x - cameraXRef.current;
         dx = ((dx % W) + W) % W;
         if (dx > W / 2) dx -= W;
         const screenX = screenW / 2 + dx;
-        const screenY = star.y;
 
         if (screenX > -50 && screenX < screenW + 50) {
           star.connections.forEach((nId) => {
             const neighbor = starsRef.current[nId];
             if (neighbor.animState !== 'idle') return;
-
             let ndx = neighbor.x - cameraXRef.current;
             ndx = ((ndx % W) + W) % W;
             if (ndx > W / 2) ndx -= W;
@@ -235,7 +638,7 @@ export default function App() {
 
             if (Math.abs(nScreenX - screenX) < screenW / 2) {
               ctx.beginPath();
-              ctx.moveTo(screenX, screenY);
+              ctx.moveTo(screenX, star.y);
               ctx.lineTo(nScreenX, nScreenY);
               ctx.stroke();
             }
@@ -244,7 +647,7 @@ export default function App() {
       });
       ctx.setLineDash([]);
 
-      // Draw stars (Dots)
+      // Draw stars
       starsRef.current.forEach((star) => {
         let currentScreenX = 0;
         let currentScreenY = 0;
@@ -258,26 +661,24 @@ export default function App() {
           if (dx > W / 2) dx -= W;
           currentScreenX = screenW / 2 + dx;
           currentScreenY = star.y;
-
           if (currentScreenX < -50 || currentScreenX > screenW + 50) return;
         } else {
-          // Animating
           if (star.animState === 'falling') {
-            star.animProgress += 0.02; // Slower fall
+            star.animProgress += 0.02;
             if (star.animProgress >= 1) {
               star.animProgress = 1;
               if (!chatVisibleRef.current) {
                 setChatVisible(true);
                 setSelectedStar({ ...star });
+                // Load messages from database
+                handleLoadMessages(star.id);
               }
             }
             const t = star.animProgress;
-
             const startX = star.animStartX;
             const startY = star.animStartY;
             const endX = screenW / 2;
             const endY = screenH - 150;
-
             const midX = (startX + endX) / 2;
             const midY = (startY + endY) / 2;
             const perpX = -(endY - startY);
@@ -286,15 +687,12 @@ export default function App() {
             const curveAmount = 200 * star.animCurveDir;
             const cpX = midX + (perpX / len) * curveAmount;
             const cpY = midY + (perpY / len) * curveAmount;
-
             currentScreenX = getBezier(startX, cpX, endX, t);
             currentScreenY = getBezier(startY, cpY, endY, t);
 
-            // Draw falling trail
             const tailT = Math.max(0, t - 0.15);
             const tailX = getBezier(startX, cpX, endX, tailT);
             const tailY = getBezier(startY, cpY, endY, tailT);
-
             ctx.beginPath();
             const gradient = ctx.createLinearGradient(tailX, tailY, currentScreenX, currentScreenY);
             gradient.addColorStop(0, 'rgba(255,255,255,0)');
@@ -310,17 +708,14 @@ export default function App() {
             if (star.animProgress >= 1) {
               star.animState = 'idle';
             }
-            const t = 1 - Math.pow(1 - star.animProgress, 3); // easeOut
-
+            const t = 1 - Math.pow(1 - star.animProgress, 3);
             let dx = star.x - cameraXRef.current;
             dx = ((dx % W) + W) % W;
             if (dx > W / 2) dx -= W;
             const destX = screenW / 2 + dx;
             const destY = star.y;
-
             const startX = screenW / 2;
             const startY = screenH - 150;
-
             const midX = (startX + destX) / 2;
             const midY = (startY + destY) / 2;
             const perpX = -(destY - startY);
@@ -329,7 +724,6 @@ export default function App() {
             const curveAmount = 200 * star.animCurveDir;
             const cpX = midX + (perpX / len) * curveAmount;
             const cpY = midY + (perpY / len) * curveAmount;
-
             currentScreenX = getBezier(startX, cpX, destX, t);
             currentScreenY = getBezier(startY, cpY, destY, t);
           }
@@ -346,6 +740,30 @@ export default function App() {
       cancelAnimationFrame(animationFrameId);
       window.removeEventListener('resize', handleResize);
     };
+  }, [appPhase]);
+
+  // Load messages from database when star is selected
+  const handleLoadMessages = useCallback(async (starId: number) => {
+    setLoadingMessages(true);
+    try {
+      const packId = activePackRef.current?.pack_id || 'default';
+      const docs = await loadStarMessages(starId, packId);
+      const messages: Message[] = docs.map((doc: StarWishDoc) => ({
+          id: doc.id || String(Math.random()),
+          text: doc.text,
+          user_id: doc.user_id,
+        }));
+
+      const star = starsRef.current.find((s) => s.id === starId);
+      if (star) {
+        star.messages = messages;
+      }
+      setSelectedStar(prev => prev ? { ...prev, messages } : null);
+    } catch (e) {
+      console.error('Failed to load messages:', e);
+    } finally {
+      setLoadingMessages(false);
+    }
   }, []);
 
   const handlePointerDown = (e: React.PointerEvent) => {
@@ -384,14 +802,11 @@ export default function App() {
 
       starsRef.current.forEach((star) => {
         if (star.animState !== 'idle') return;
-
         let dx = star.x - cameraXRef.current;
         dx = ((dx % W) + W) % W;
         if (dx > W / 2) dx -= W;
-
         const screenX = screenW / 2 + dx;
         const screenY = star.y;
-
         const dist = Math.sqrt(Math.pow(screenX - clientX, 2) + Math.pow(screenY - clientY, 2));
         if (dist < minDist) {
           minDist = dist;
@@ -412,13 +827,19 @@ export default function App() {
     []
   );
 
-  const handleSend = () => {
-    if (!inputValue.trim() || !selectedStar) return;
+  const handleSend = async () => {
+    const text = inputValue.trim();
+    if (!text || sending || !selectedStar) return;
 
+    setInputValue('');
+    setSending(true);
+
+    // Add optimistic message
+    const tempId = 'temp-' + Date.now();
     const newMessage: Message = {
-      id: Date.now().toString() + Math.random().toString(),
-      text: inputValue.trim(),
-      sender: 'me'
+      id: tempId,
+      text: text,
+      user_id: getUid() || 'unknown',
     };
 
     const star = starsRef.current.find((s) => s.id === selectedStar.id);
@@ -427,11 +848,20 @@ export default function App() {
       star.isGlowing = true;
     }
 
-    setSelectedStar({
-      ...selectedStar,
-      messages: [...selectedStar.messages, newMessage],
-    });
-    setInputValue('');
+    setSelectedStar(prev => prev ? {
+      ...prev,
+      messages: [...prev.messages, newMessage],
+    } : null);
+
+    // Save to database
+    try {
+      const packId = activePackRef.current?.pack_id || 'default';
+      await saveMessage(selectedStar.id, text, packId);
+    } catch (e) {
+      console.error('Failed to save message:', e);
+    } finally {
+      setSending(false);
+    }
   };
 
   const handleClose = () => {
@@ -446,103 +876,150 @@ export default function App() {
 
   return (
     <div className="relative w-full h-screen bg-noise">
-      <canvas
-        ref={canvasRef}
-        className="fixed inset-0 w-full h-full touch-none"
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
-      />
-
-      <button
-        onClick={() => setLanguage(l => l === 'en' ? 'zh' : 'en')}
-        className="fixed top-6 right-6 z-50 px-3 py-1.5 rounded-full border border-white/20 text-white/70 hover:text-white hover:border-white/50 transition-colors text-[10px] font-extralight tracking-widest backdrop-blur-md"
-      >
-        {language === 'en' ? '中文' : 'EN'}
-      </button>
-
-      <AnimatePresence>
-        {chatVisible && selectedStar && (
-          <motion.div
-            initial={{ opacity: 0, y: '100%' }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: '100%' }}
-            transition={{ type: 'spring', damping: 25, stiffness: 200 }}
-            className="fixed bottom-0 left-0 w-full h-[85vh] bg-[#0a0a0f]/90 backdrop-blur-xl border-t border-white/10 rounded-t-[2rem] p-6 flex flex-col shadow-[0_-10px_40px_rgba(0,0,0,0.5)] z-10"
-          >
-            <div className="flex justify-between items-center mb-6">
-              <div className="flex items-center gap-2">
-                <Sparkles className="text-white/80" size={20} />
-                <h2 className="text-lg font-light text-white tracking-widest">
-                  {language === 'en' ? 'Cosmic Whisper' : '星空对话'}
-                </h2>
-              </div>
-              <button
-                onClick={handleClose}
-                className="text-white/50 hover:text-white transition-colors p-2 -mr-2"
-              >
-                <X size={24} />
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto mb-4 space-y-4 pr-2 scrollbar-hide flex flex-col">
-              {/* Topic Bubble */}
-              <motion.div
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                className="bg-white/10 border border-white/20 rounded-2xl p-4 text-white/90 text-sm leading-relaxed font-light tracking-wide self-start w-fit max-w-[85%]"
-              >
-                <span className="block text-xs text-white/50 mb-2 tracking-widest font-extralight">
-                  {language === 'en' ? 'A question from the stars:' : '来自星空的提问：'}
-                </span>
-                {selectedStar.topic[language]}
-              </motion.div>
-
-              {selectedStar.messages.map((msg) => (
-                <motion.div
-                  initial={{ opacity: 0, scale: 0.95 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  key={msg.id}
-                  className={`border rounded-2xl p-4 text-sm leading-relaxed font-light tracking-wide w-fit max-w-[85%] ${
-                    msg.sender === 'me'
-                      ? 'bg-white/10 border-white/20 text-white self-end ml-auto'
-                      : 'bg-white/5 border-white/10 text-white/80 self-start'
-                  }`}
-                >
-                  {msg.text}
-                </motion.div>
-              ))}
-              {selectedStar.messages.length === 0 && (
-                <div className="pt-4 flex items-center justify-center text-white/30 text-sm font-light tracking-widest">
-                  {language === 'en' ? 'Write your answer...' : '写下你的回答吧...'}
-                </div>
-              )}
-            </div>
-
-            <div className="flex gap-3 pt-2">
-              <input
-                type="text"
-                value={inputValue}
-                onChange={(e) => setInputValue(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                    handleSend();
-                  }
-                }}
-                placeholder={language === 'en' ? 'Type your message...' : '输入你想说的话...'}
-                className="flex-1 bg-white/5 border border-white/10 rounded-full px-6 py-3 text-white placeholder:text-white/30 focus:outline-none focus:border-white/50 transition-colors text-sm font-light tracking-wide"
-              />
-              <button
-                onClick={handleSend}
-                className="bg-transparent border border-white/20 hover:border-white/50 text-white/70 hover:text-white rounded-full px-6 py-3 font-light tracking-widest flex items-center justify-center transition-colors"
-              >
-                <Send size={18} />
-              </button>
-            </div>
-          </motion.div>
+      <AnimatePresence mode="wait">
+        {appPhase === 'locked' && (
+          <PasswordGate onUnlock={(isAdminUser) => {
+            setIsAdmin(isAdminUser);
+            setAppPhase('welcome');
+          }} />
+        )}
+        {appPhase === 'welcome' && (
+          <WelcomeScreen onComplete={() => setAppPhase('app')} />
         )}
       </AnimatePresence>
+
+      {appPhase === 'app' && (
+        <>
+          <canvas
+            ref={canvasRef}
+            className="fixed inset-0 w-full h-full touch-none"
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onPointerCancel={handlePointerUp}
+          />
+
+          <button
+            onClick={() => setLanguage(l => l === 'en' ? 'zh' : 'en')}
+            className="fixed top-4 left-4 md:top-6 md:left-6 z-40 px-3 py-1.5 rounded-full border border-white/20 text-white/70 hover:text-white hover:border-white/50 transition-colors text-[10px] font-extralight tracking-widest backdrop-blur-md"
+          >
+            {language === 'en' ? '中文' : 'EN'}
+          </button>
+
+          {isAdmin && (
+            <button
+              onClick={() => setShowAdminPanel(true)}
+              className="fixed top-4 right-4 md:top-6 md:right-6 z-40 px-4 py-1.5 rounded-full bg-blue-600/30 hover:bg-blue-600/50 border border-blue-400/30 text-white text-xs font-light tracking-widest backdrop-blur-md transition-all cursor-pointer"
+            >
+              换题库 (Admin)
+            </button>
+          )}
+
+          <AnimatePresence>
+            {showAdminPanel && <AdminPanel onClose={() => setShowAdminPanel(false)} />}
+          </AnimatePresence>
+
+          <AnimatePresence>
+            {chatVisible && selectedStar && (
+              <motion.div
+                initial={{ opacity: 0, y: '100%' }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: '100%' }}
+                transition={{ type: 'spring', damping: 25, stiffness: 200 }}
+                className="fixed bottom-0 left-0 w-full max-h-[85dvh] bg-[#0a0a0f]/90 backdrop-blur-xl border-t border-white/10 rounded-t-[2rem] p-6 pb-12 flex flex-col shadow-[0_-10px_40px_rgba(0,0,0,0.5)] z-10"
+              >
+                <div className="flex justify-between items-center mb-6">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="text-white/80" size={20} />
+                    <h2 className="text-lg font-light text-white tracking-widest">
+                      {language === 'en' ? 'Cosmic Whisper' : '星空对话'}
+                    </h2>
+                  </div>
+                  <button
+                    onClick={handleClose}
+                    className="text-white/50 hover:text-white transition-colors p-2 -mr-2"
+                  >
+                    <X size={24} />
+                  </button>
+                </div>
+
+                <div className="flex-1 overflow-y-auto mb-4 space-y-4 pr-2 scrollbar-hide flex flex-col">
+                  {/* Topic Bubble */}
+                  <motion.div
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    className="bg-white/10 border border-white/20 rounded-2xl p-4 text-white/90 text-sm leading-relaxed font-light tracking-wide self-start w-fit max-w-[85%]"
+                  >
+                    <span className="block text-xs text-white/50 mb-2 tracking-widest font-extralight">
+                      {language === 'en' ? 'A question from the stars:' : '来自星空的提问：'}
+                    </span>
+                    {selectedStar.topic[language]}
+                  </motion.div>
+
+                  {/* Loading indicator */}
+                  {loadingMessages && (
+                    <div className="flex items-center justify-center py-4">
+                      <Loader2 className="text-white/40 animate-spin" size={20} />
+                      <span className="text-white/40 text-sm ml-2 font-light">
+                        {language === 'en' ? 'Loading messages...' : '加载留言中...'}
+                      </span>
+                    </div>
+                  )}
+
+                  {selectedStar.messages.map((msg) => (
+                    <motion.div
+                      initial={{ opacity: 0, scale: 0.95 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      key={msg.id}
+                      className={`break-words border rounded-2xl p-4 text-sm leading-relaxed font-light tracking-wide w-fit max-w-[85%] ${
+                        msg.user_id === getUid()
+                          ? 'bg-white/10 border-white/20 text-white self-end ml-auto'
+                          : 'bg-purple-500/10 border-purple-400/20 text-white/80 self-start'
+                      }`}
+                    >
+                      {msg.user_id !== getUid() && (
+                        <span className="block text-[10px] text-purple-300/50 mb-1 tracking-widest">
+                          {language === 'en' ? '✧ Stargazer' : '✧ 星空旅人'}
+                        </span>
+                      )}
+                      {msg.text}
+                    </motion.div>
+                  ))}
+                  {!loadingMessages && selectedStar.messages.length === 0 && (
+                    <div className="pt-4 flex items-center justify-center text-white/30 text-sm font-light tracking-widest">
+                      {language === 'en' ? 'Be the first to leave a message on this star...' : '成为第一个在这颗星星留言的人吧...'}
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex gap-3 pt-2">
+                  <input
+                    type="text"
+                    value={inputValue}
+                    onChange={(e) => setInputValue(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                        handleSend();
+                      }
+                    }}
+                    placeholder={language === 'en' ? 'Type your message...' : '输入你想说的话...'}
+                    aria-label="Message input"
+                    className="flex-1 bg-white/5 border border-white/10 rounded-full px-6 py-3 text-white placeholder:text-white/30 focus:outline-none focus:border-white/50 focus-visible:ring-2 focus-visible:ring-white/30 transition-colors text-base font-light tracking-wide"
+                    disabled={sending}
+                  />
+                  <button
+                    onClick={handleSend}
+                    disabled={sending || !inputValue.trim()}
+                    className="bg-transparent border border-white/20 hover:border-white/50 focus-visible:ring-2 focus-visible:ring-white/30 text-white/70 hover:text-white rounded-full px-6 py-3 font-light tracking-widest flex items-center justify-center transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
+                  >
+                    {sending ? <Loader2 size={18} className="animate-spin" /> : <Send size={18} />}
+                  </button>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </>
+      )}
     </div>
   );
 }
