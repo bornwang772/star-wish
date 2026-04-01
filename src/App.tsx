@@ -6,7 +6,7 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Send, X, Sparkles, Loader2, Lock } from 'lucide-react';
-import { initAuth, getUid, loadStarMessages, saveMessage, getGlowingStarIds, loadActiveTopicPack, insertTopicPack, appendToActiveTopicPack, type StarWishDoc, type TopicPackDoc } from './supabase';
+import { initAuth, getUid, loadStarMessages, saveMessage, getGlowingStarIds, loadActiveTopicPack, insertTopicPack, appendToActiveTopicPack, type StarWishDoc, type TopicPackDoc } from './cloudbase';
 
 const W = 4000;
 const NUM_STARS = 1000;
